@@ -1,5 +1,11 @@
 # Govee to MQTT bridge for Home Assistant
 
+> This is a personal fork of [wez/govee2mqtt](https://github.com/wez/govee2mqtt)
+> carrying fixes that are not upstream: DIY scene handling, Govee login
+> header updates, and retained availability so entities recover after Home
+> Assistant restarts. Images are published to `ghcr.io/bsaverino/govee2mqtt`.
+> To release, run `scripts/tag-release.sh` (see the comments in that file).
+
 This repo provides a `govee` executable whose primary purpose is to act
 as a bridge between [Govee](https://govee.com) devices and Home Assistant,
 via the [Home Assistant MQTT Integration](https://www.home-assistant.io/integrations/mqtt/).

@@ -1,4 +1,7 @@
-FROM ghcr.io/bsaverino/govee2mqtt:latest AS govee2mqtt
+# Which build of the bridge to package. A release passes its own tag so the
+# add-on always contains the binary built from the tagged commit.
+ARG APP_TAG=latest
+FROM ghcr.io/bsaverino/govee2mqtt:${APP_TAG} AS govee2mqtt
 FROM ghcr.io/home-assistant/base-debian:bookworm
 COPY run.sh /run.sh
 COPY --from=govee2mqtt /app/govee /app/
