@@ -148,67 +148,76 @@ jobs:
           docker buildx imagetools inspect ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
   addon:
     if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
-    runs-on: ubuntu-latest
+    name: Publish ${{ matrix.arch }} add-on
+    runs-on: ${{ matrix.os }}
     needs:
       - merge
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            os: ubuntu-latest
+          - arch: aarch64
+            os: ubuntu-24.04-arm
     permissions:
       contents: read
-      id-token: write
+      id-token: write # cosign signing
       packages: write
     steps:
       - uses: actions/checkout@v6
-      - name: Login to GHCR
-        uses: docker/login-action@v4
+      - name: Build and publish Home Assistant add-on
+        uses: home-assistant/builder/actions/build-image@7412f0023ea9b6e58e8bb5059f1660f51376f49a # 2026.09.0
         with:
-          registry: https://ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Apply tag to version
-        run: ./scripts/apply-tag.sh
-      - name: Build and Publish Home Assistant Add On
-        uses: home-assistant/builder@2026.02.1
-        with:
-          args: |
-            --amd64 \
-            --aarch64 \
-            --cosign \
-            --target /data/addon
+          arch: ${{ matrix.arch }}
+          context: addon
+          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
+          image: ${{ env.IMAGE }}-${{ matrix.arch }}
+          image-tags: ${{ github.ref_name }}
+          version: ${{ github.ref_name }}
+          push: "true"
+          cosign-base-verify: ghcr.io/home-assistant/base-debian:bookworm
+          cosign-base-identity: https://github.com/home-assistant/docker-base/.*
+          labels: |
+            io.hass.type=addon
+            io.hass.name=Govee to MQTT Bridge
+            io.hass.description=Control Govee Devices
+            io.hass.url=https://github.com/bsaverino/govee2mqtt
 
   test-addon:
     if: ${{ ! ( github.event_name == 'push' && github.ref_type == 'tag' ) }}
-    runs-on: ubuntu-latest
+    name: Test ${{ matrix.arch }} add-on build
+    runs-on: ${{ matrix.os }}
     needs:
       # Note! Despite the dependency edge here to the build steps above,
       # this test-addon build flow will build the addon from the latest
       # images that were published to ghcr.io, which is NOT the ones we
       # build here because we don't push those when we trigger the conditions
       # for this to build.
-      # Thats "OK" because the addon build doesn't actually run anything
-      # from that container image.
       # The test-addon flow is validating that the addon build configuration
       # looks plausible, so the prior image should be sufficient for that.
-      # If you are reading this and know how to get the bits above funnelled
-      # into the hass build below, and it isn't eye-bleedingly-gnarly, then
-      # please submit a PR!
       - build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            os: ubuntu-latest
+          - arch: aarch64
+            os: ubuntu-24.04-arm
     permissions:
       contents: read
-      id-token: write
       packages: read
     steps:
       - uses: actions/checkout@v6
-      - name: Login to GHCR
-        uses: docker/login-action@v4
+      - name: Test build Home Assistant add-on
+        uses: home-assistant/builder/actions/build-image@7412f0023ea9b6e58e8bb5059f1660f51376f49a # 2026.09.0
         with:
-          registry: https://ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Test Build Home Assistant Add On
-        uses: home-assistant/builder@2026.02.1
-        with:
-          args: |
-            --test \
-            --amd64 \
-            --aarch64 \
-            --cosign \
-            --target /data/addon
+          arch: ${{ matrix.arch }}
+          context: addon
+          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
+          image: ${{ env.IMAGE }}-${{ matrix.arch }}
+          image-tags: test
+          version: test
+          push: "false"
+          cosign: "false"

@@ -20,6 +20,14 @@ use std::time::Duration;
 
 const HASS_REGISTER_DELAY: tokio::time::Duration = tokio::time::Duration::from_secs(15);
 
+/// How often we repeat the "online" availability message.
+const AVAILABILITY_REPEAT: tokio::time::Duration = tokio::time::Duration::from_secs(60);
+
+/// After registering, we report entity state a second time after this
+/// delay, in case hass had not yet subscribed when the first report
+/// was sent.
+const STATE_REPEAT_DELAY: tokio::time::Duration = tokio::time::Duration::from_secs(30);
+
 #[derive(clap::Parser, Debug)]
 pub struct HassArguments {
     /// The mqtt broker hostname or address.
@@ -130,7 +138,7 @@ impl HassClient {
 
         // Mark as available
         log::trace!("register_with_hass: mark as online");
-        self.publish(availability_topic(), "online")
+        self.publish_online()
             .await
             .context("online -> availability_topic")?;
 
@@ -138,8 +146,35 @@ impl HassClient {
         log::trace!("register_with_hass: reporting state");
         entities.notify_state(self).await.context("notify_state")?;
 
+        // The state messages are not retained, so if hass was still
+        // busy subscribing (common just after it restarts) it will
+        // have missed them. Report them once more a little later.
+        {
+            let client = self.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(STATE_REPEAT_DELAY).await;
+                if let Err(err) = entities.notify_state(&client).await {
+                    log::warn!("register_with_hass: repeating state: {err:#}");
+                }
+            });
+        }
+
         log::trace!("register_with_hass: done");
 
+        Ok(())
+    }
+
+    /// Mark our entities as available.
+    /// The message is retained so that hass sees it whenever it
+    /// subscribes, even if that is after we sent it; that avoids
+    /// entities being stuck as unavailable after hass restarts.
+    /// <https://github.com/wez/govee2mqtt/issues/572>
+    pub async fn publish_online(&self) -> anyhow::Result<()> {
+        let topic = availability_topic();
+        log::trace!("{topic} -> online (retained)");
+        self.client
+            .publish(topic, "online", QoS::AtMostOnce, true)
+            .await?;
         Ok(())
     }
 
@@ -492,6 +527,13 @@ async fn mqtt_homeassitant_status(
         .await
         .expect("hass client to be present");
 
+    if status != "online" {
+        // Nothing is listening while hass is offline; we re-register
+        // when it announces that it is back.
+        log::info!("Home Assistant status changed: {status}");
+        return Ok(());
+    }
+
     log::info!("Home Assistant status changed: {status}, waiting {HASS_REGISTER_DELAY:?} before re-registering entities");
     tokio::time::sleep(HASS_REGISTER_DELAY).await;
 
@@ -629,7 +671,9 @@ pub async fn spawn_hass_integration(
     let mqtt_password = args.mqtt_password()?;
     let mqtt_port = args.mqtt_port()?;
 
-    client.set_last_will(availability_topic(), "offline", QoS::AtMostOnce, false)?;
+    // Retained, to match the retained "online" message: the broker
+    // replaces it with "offline" if we go away.
+    client.set_last_will(availability_topic(), "offline", QoS::AtMostOnce, true)?;
 
     if mqtt_username.is_some() != mqtt_password.is_some() {
         log::error!(
@@ -677,6 +721,23 @@ pub async fn spawn_hass_integration(
 
     let disco_prefix = args.hass_discovery_prefix.clone();
     state.set_hass_disco_prefix(disco_prefix).await;
+
+    // Keep repeating that we are online. This is a second line of
+    // defence behind the retained message, and it also restores the
+    // retained value if the broker loses it.
+    {
+        let hass_client = HassClient {
+            client: client.clone(),
+        };
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(AVAILABILITY_REPEAT).await;
+                if let Err(err) = hass_client.publish_online().await {
+                    log::debug!("repeating availability: {err:#}");
+                }
+            }
+        });
+    }
 
     tokio::spawn(async move {
         let res = run_mqtt_loop(state, subscriber, client).await;
