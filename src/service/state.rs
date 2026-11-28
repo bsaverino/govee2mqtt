@@ -617,9 +617,7 @@ impl State {
         }
 
         if names.is_empty() {
-            if let Ok(categories) =
-                GoveeUndocumentedApi::get_scenes_for_device(&device.sku).await
-            {
+            if let Ok(categories) = GoveeUndocumentedApi::get_scenes_for_device(&device.sku).await {
                 for cat in categories {
                     for scene in cat.scenes {
                         for effect in scene.light_effects {
