@@ -176,6 +176,8 @@ jobs:
           image-tags: ${{ github.ref_name }}
           version: ${{ github.ref_name }}
           push: "true"
+          build-args: |
+            APP_TAG=${{ github.ref_name }}
           cosign-base-verify: ghcr.io/home-assistant/base-debian:bookworm
           cosign-base-identity: https://github.com/home-assistant/docker-base/.*
           labels: |
